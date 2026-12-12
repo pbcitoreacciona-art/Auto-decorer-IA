@@ -1,0 +1,29 @@
+{
+    "geode": "4.0.0",
+    "gd": {
+        "win": "2.2074",
+        "android": "2.2074",
+        "mac": "2.2074",
+        "ios": "2.2074"
+    },
+    "version": "v1.0.0",
+    "id": "com.tuusuario.autodecorerai",
+    "name": "The Auto Decorer IA",
+    "developer": "TuUsuario",
+    "description": "Agrega un botón en el editor que le pide a una IA (Claude u otro modelo compatible con la API de Anthropic) que decore el nivel según tus instrucciones.",
+    "tags": ["editor", "utility"],
+    "settings": {
+        "api-key": {
+            "name": "Anthropic API Key",
+            "description": "Tu clave de console.anthropic.com. Se guarda solo en tu equipo, nunca se sube a ningún sitio.",
+            "type": "string",
+            "default": ""
+        },
+        "model": {
+            "name": "Modelo de IA",
+            "description": "Ej: claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5...",
+            "type": "string",
+            "default": "claude-opus-5-5"
+        }
+    }
+}
