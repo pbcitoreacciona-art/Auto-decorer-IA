@@ -1,0 +1,191 @@
+src/main.cpp
+#include <Geode/Geode.hpp>
+#include <Geode/modify/EditorUI.hpp>
+#include <Geode/utils/web.hpp>
+#include <Geode/utils/async.hpp>
+#include <matjson.hpp>
+
+using namespace geode::prelude;
+
+class AutoDecorerPopup : public geode::Popup<> {
+protected:
+    CCTextInputNode* m_input = nullptr;
+    async::TaskHolder<web::WebResponse> m_listener;
+
+    bool setup() override {
+        this->setTitle("The Auto Decorer IA");
+
+        m_input = CCTextInputNode::create(
+            m_size.width - 40.f, 60.f,
+            "Ej: decora con tema espacial y neon",
+            "chatFont.fnt"
+        );
+        m_input->setPosition({ m_size.width / 2.f, m_size.height / 2.f + 10.f });
+        m_mainLayer->addChild(m_input);
+
+        auto sendSpr = ButtonSprite::create("Decorar");
+        auto sendBtn = CCMenuItemSpriteExtra::create(
+            sendSpr, this, menu_selector(AutoDecorerPopup::onDecorate)
+        );
+        auto menu = CCMenu::create();
+        menu->addChild(sendBtn);
+        menu->setPosition({ m_size.width / 2.f, 35.f });
+        m_mainLayer->addChild(menu);
+
+        return true;
+    }
+
+    void onDecorate(CCObject*) {
+        std::string prompt = m_input->getString();
+        if (prompt.empty()) return;
+
+        auto apiKey = Mod::get()->getSettingValue<std::string>("api-key");
+        if (apiKey.empty()) {
+            FLAlertLayer::create(
+                "Falta la API Key",
+                "Configura tu clave de Anthropic en Ajustes del mod > Auto Decorer IA.",
+                "OK"
+            )->show();
+            return;
+        }
+
+        auto model = Mod::get()->getSettingValue<std::string>("model");
+        if (model.empty()) model = "claude-opus-5-5";
+
+        std::string systemPrompt =
+            "Eres un disenador de niveles de Geometry Dash. Responde "
+            "EXCLUSIVAMENTE con un array JSON (nada de texto fuera de el) "
+            "de objetos de decoracion con esta forma exacta: "
+            "[{\"id\": 1, \"x\": 150.0, \"y\": 90.0, \"rot\": 0.0}]. "
+            "id es el ID de objeto de Geometry Dash, x/y son coordenadas "
+            "del editor en unidades de bloque (30 por bloque), rot es la "
+            "rotacion en grados. Maximo 40 objetos.";
+
+        matjson::Value userMsg = matjson::Value::object();
+        userMsg["role"] = "user";
+        userMsg["content"] = systemPrompt + "\n\nInstruccion del usuario: " + prompt;
+
+        matjson::Value messages = matjson::Value::array();
+        messages.push(userMsg);
+
+        matjson::Value body = matjson::Value::object();
+        body["model"] = model;
+        body["max_tokens"] = 2048;
+        body["messages"] = messages;
+
+        auto req = web::WebRequest()
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .header("content-type", "application/json")
+            .bodyJSON(body);
+
+        Notification::create("Pidiendole la decoracion a la IA...", NotificationIcon::Loading)->show();
+
+        m_listener.spawn(
+            req.post("https://api.anthropic.com/v1/messages", Mod::get()),
+            [this](web::WebResponse res) {
+                this->onAIResponse(res);
+            }
+        );
+    }
+
+    void onAIResponse(web::WebResponse& res) {
+        if (!res.ok()) {
+            FLAlertLayer::create(
+                "Error",
+                "La API no respondio correctamente (codigo " + std::to_string(res.code()) + ").",
+                "OK"
+            )->show();
+            return;
+        }
+
+        auto raw = res.string().unwrapOr("");
+        auto parsedOpt = matjson::parse(raw);
+        if (!parsedOpt) {
+            FLAlertLayer::create("Error", "No pude leer la respuesta de la IA.", "OK")->show();
+            return;
+        }
+        auto parsed = parsedOpt.unwrap();
+
+        std::string text;
+        if (parsed.contains("content") && parsed["content"].isArray()) {
+            for (auto& block : parsed["content"]) {
+                if (block.contains("text")) {
+                    text += block["text"].asString().unwrapOr("");
+                }
+            }
+        }
+
+        auto decoOpt = matjson::parse(text);
+        if (!decoOpt || !decoOpt.unwrap().isArray()) {
+            FLAlertLayer::create(
+                "Error",
+                "La IA no devolvio una lista valida de objetos. Intenta reformular la instruccion.",
+                "OK"
+            )->show();
+            return;
+        }
+
+        placeDecorations(decoOpt.unwrap());
+        this->onClose(nullptr);
+    }
+
+    void placeDecorations(matjson::Value& arr) {
+        auto editorUI = EditorUI::get();
+        if (!editorUI) return;
+
+        int placed = 0;
+        for (auto& obj : arr) {
+            if (!obj.contains("id") || !obj.contains("x") || !obj.contains("y")) continue;
+
+            int objId = obj["id"].asInt().unwrapOr(0);
+            float x = static_cast<float>(obj["x"].asDouble().unwrapOr(0.0));
+            float y = static_cast<float>(obj["y"].asDouble().unwrapOr(0.0));
+            if (objId <= 0) continue;
+
+            auto gameObj = editorUI->createObject(objId, { x, y }, false);
+            if (gameObj && obj.contains("rot")) {
+                gameObj->setRotation(static_cast<float>(obj["rot"].asDouble().unwrapOr(0.0)));
+            }
+            if (gameObj) placed++;
+        }
+
+        Notification::create(
+            "Listo: " + std::to_string(placed) + " objetos colocados",
+            NotificationIcon::Success
+        )->show();
+    }
+
+public:
+    static AutoDecorerPopup* create() {
+        auto ret = new AutoDecorerPopup();
+        if (ret->initAnchored(380.f, 220.f)) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
+class $modify(AutoDecorerEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* level) {
+        if (!EditorUI::init(level)) return false;
+
+        auto btnSpr = ButtonSprite::create("IA");
+        auto btn = CCMenuItemSpriteExtra::create(
+            btnSpr, this, menu_selector(AutoDecorerEditorUI::onOpenAutoDecorer)
+        );
+
+        if (auto menu = this->getChildByID("editor-buttons-menu")) {
+            menu->addChild(btn);
+            menu->updateLayout();
+        }
+
+        return true;
+    }
+
+    void onOpenAutoDecorer(CCObject*) {
+        AutoDecorerPopup::create()->show();
+    }
+};
