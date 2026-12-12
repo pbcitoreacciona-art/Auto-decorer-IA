@@ -13,17 +13,17 @@ jobs:
       matrix:
         config:
         - name: Windows
-          os: windows-latest
+          os: windows-2022
 
         - name: macOS
-          os: macos-latest
+          os: macos-14
 
         - name: Android32
-          os: ubuntu-latest
+          os: ubuntu-22.04
           target: Android32
 
         - name: Android64
-          os: ubuntu-latest
+          os: ubuntu-22.04
           target: Android64
 
     name: ${{ matrix.config.name }}
@@ -37,6 +37,7 @@ jobs:
         with:
           combine: true
           target: ${{ matrix.config.target }}
+          sdk: nightly
 
   package:
     name: Package builds
